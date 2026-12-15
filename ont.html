@@ -1,0 +1,749 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>ont</title>
+<meta name="claude:search" content="A console-style tool that builds Huawei OLT provisioning commands. One tab makes 'ont add' commands from port, ONU ID, serial number and description, with a bulk mode for pasting many serials. The other tab makes 'service-port' commands from VLAN, GPON port, ONT ID, gemport and a count. Pick Pulchowk or Sundhara OLT, collect commands grouped by OLT, undo removals and copy them for the CLI. Also called an ONU provisioning command generator.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: one working column. Header, OLT picker with live counts, tabs, then a form panel with a terminal-style live command and a bulk drawer, then the saved commands grouped by OLT. */
+  :root {
+    --bg: #edf2f2;
+    --surface: #ffffff;
+    --ink: #122020;
+    --muted: #566868;
+    --line: #d2dcdc;
+    --line-strong: #a9b9b9;
+    --accent: #0b7a75;
+    --accent-ink: #ffffff;
+    --accent-soft: #dcf1ef;
+    --good: #1c7c4a;
+    --good-soft: #cfeedb;
+    --warn: #8a5a00;
+    --bad: #b3261e;
+    --term-bg: #0f1b1b;
+    --term-ink: #d4e6e4;
+    --t-key: #74d6cc;
+    --t-val: #f0c674;
+    --t-sn: #ff9e80;
+    --t-str: #a6d98c;
+    --t-dim: #7b9694;
+    --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-head: "Space Grotesk", "Inter", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0a1111;
+      --surface: #111b1b;
+      --ink: #e3eeed;
+      --muted: #92a6a4;
+      --line: #223130;
+      --line-strong: #3c5352;
+      --accent: #3ccfc4;
+      --accent-ink: #04201e;
+      --accent-soft: #11302e;
+      --good: #6fd49b;
+      --good-soft: #17382a;
+      --warn: #f0c674;
+      --bad: #ff8a80;
+      --term-bg: #060c0c;
+      --term-ink: #d4e6e4;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0a1111;
+    --surface: #111b1b;
+    --ink: #e3eeed;
+    --muted: #92a6a4;
+    --line: #223130;
+    --line-strong: #3c5352;
+    --accent: #3ccfc4;
+    --accent-ink: #04201e;
+    --accent-soft: #11302e;
+    --good: #6fd49b;
+    --good-soft: #17382a;
+    --warn: #f0c674;
+    --bad: #ff8a80;
+    --term-bg: #060c0c;
+    --term-ink: #d4e6e4;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 15px;
+    line-height: 1.5;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 24px 72px;
+  }
+  .page { max-width: 800px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .page > * { min-width: 0; }
+
+  .top { display: flex; align-items: center; gap: 14px; }
+  .mark { width: 40px; height: 40px; flex: none; color: var(--accent); }
+  h1 { font-family: var(--font-head); font-size: 1.65rem; line-height: 1.15; margin: 0; font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
+  .sub { margin: 2px 0 0; color: var(--muted); }
+  h2 { font-family: var(--font-head); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); font-weight: 600; margin: 0; }
+  h3 { margin: 0; font-family: var(--font-head); font-size: 1rem; font-weight: 600; }
+
+  /* OLT picker */
+  .olts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .olt {
+    text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  }
+  .olt:hover { border-color: var(--accent); }
+  .olt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .olt .nm { display: flex; align-items: center; gap: 8px; font-family: var(--font-head); font-weight: 600; font-size: 1.02rem; }
+  .meta { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .olt[aria-pressed="true"] .dot, .chip .dot { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    font: inherit; font-weight: 500; color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent;
+    padding: 10px 14px; margin-bottom: -1px; cursor: pointer; transition: color 0.15s, border-color 0.15s;
+  }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+
+  button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Panels and fields */
+  .stack { display: flex; flex-direction: column; gap: 18px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+  .panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; font-size: 0.78rem; font-weight: 500; color: var(--ink); background: var(--accent-soft); padding: 4px 10px; border-radius: 999px; }
+  .spacer { flex: 1; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px; }
+  .grid > div { min-width: 0; }
+  .wide { grid-column: 1 / -1; }
+  label { display: block; font-size: 0.8rem; font-weight: 500; margin-bottom: 5px; color: var(--muted); }
+  input, textarea {
+    width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  input:hover, textarea:hover { border-color: var(--line-strong); }
+  input:focus, textarea:focus { border-color: var(--accent); background: var(--surface); }
+  input.mono, textarea { font-family: var(--font-mono); letter-spacing: 0.03em; font-size: 0.92rem; }
+  textarea { resize: vertical; min-height: 112px; line-height: 1.6; }
+  input[aria-invalid="true"] { border-color: var(--bad); }
+  .hint { font-size: 0.78rem; color: var(--muted); margin-top: 5px; min-height: 1.2em; font-variant-numeric: tabular-nums; }
+  .hint.bad { color: var(--bad); }
+  .hint.warn { color: var(--warn); }
+  .hint.good { color: var(--good); }
+
+  /* Terminal block with colored tokens */
+  .term {
+    font-family: var(--font-mono); font-size: 0.88rem; line-height: 1.7; background: var(--term-bg); color: var(--term-ink);
+    border-radius: 10px; padding: 14px 16px; overflow-x: auto; white-space: pre; margin: 0; min-height: 3.3em;
+  }
+  .term .t-k { color: var(--t-key); }
+  .term .t-v { color: var(--t-val); }
+  .term .t-sn { color: var(--t-sn); font-weight: 500; }
+  .term .t-s { color: var(--t-str); }
+  .term .t-ph { color: var(--t-dim); }
+
+  /* Buttons */
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    font: inherit; font-weight: 500; border-radius: 8px; padding: 10px 16px; cursor: pointer; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  .btn.small { padding: 6px 11px; font-size: 0.82rem; }
+  .btn.ghost { color: var(--muted); border-color: var(--line); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .note { font-size: 0.8rem; color: var(--muted); margin: 0; min-width: 0; }
+  kbd { font-family: var(--font-mono); font-size: 0.74rem; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--bg); }
+
+  /* Bulk drawer */
+  details.bulk { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  details.bulk summary { cursor: pointer; font-weight: 500; padding: 12px 14px; list-style: none; display: flex; align-items: center; gap: 10px; }
+  details.bulk summary::-webkit-details-marker { display: none; }
+  details.bulk summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 0.2s; }
+  details.bulk[open] summary::after { transform: rotate(-135deg); }
+  .bulk-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .bulk-body label { margin: 0; }
+  .bulk-body textarea { background: var(--surface); }
+
+  /* Saved commands */
+  .group { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .group:first-child { padding-top: 0; border-top: 0; }
+  .group-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .count { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; background: var(--bg); border-radius: 999px; padding: 1px 9px; }
+  .items { display: flex; flex-direction: column; gap: 6px; }
+  .item { display: flex; gap: 8px; align-items: stretch; }
+  .item .term { flex: 1; min-width: 0; font-size: 0.8rem; line-height: 1.5; padding: 9px 12px; min-height: 0; border-radius: 8px; }
+  .item-actions { display: flex; gap: 6px; align-items: center; }
+  .empty { color: var(--muted); margin: 0; font-size: 0.88rem; }
+  .foot { font-size: 0.78rem; color: var(--muted); margin: 0; }
+
+  /* Toast */
+  .toast {
+    position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 10px);
+    max-width: calc(100% - 32px); display: flex; align-items: center; gap: 14px; background: var(--ink); color: var(--bg);
+    padding: 10px 14px; border-radius: 10px; font-size: 0.88rem; box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+    visibility: hidden; opacity: 0; transition: opacity 0.2s, transform 0.2s, visibility 0s 0.2s; z-index: 20;
+  }
+  .toast.show { visibility: visible; opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
+  .toast-btn { font: inherit; font-weight: 600; color: var(--bg); background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+
+  @media (max-width: 480px) {
+    .item { flex-direction: column; }
+    .item-actions { justify-content: flex-end; }
+    h1 { font-size: 1.4rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+
+<div class="page">
+  <header class="top">
+    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+      <path d="M3 20h9M12 20l16-12M12 20h16M12 20l16 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="12" cy="20" r="3.4" fill="currentColor"/>
+      <circle cx="31" cy="8" r="2.6" fill="currentColor"/>
+      <circle cx="31" cy="20" r="2.6" fill="currentColor"/>
+      <circle cx="31" cy="32" r="2.6" fill="currentColor"/>
+    </svg>
+    <div>
+      <h1>ONT add generator</h1>
+      <p class="sub">suds.</p>
+    </div>
+  </header>
+
+  <div class="olts" role="group" aria-label="OLT">
+    <button type="button" class="olt" id="b-Pulchowk" aria-pressed="true">
+      <span class="nm"><span class="dot"></span>Pulchowk OLT</span>
+      <span class="meta" id="m-Pulchowk"></span>
+    </button>
+    <button type="button" class="olt" id="b-Sundhara" aria-pressed="false">
+      <span class="nm"><span class="dot"></span>Sundhara OLT</span>
+      <span class="meta" id="m-Sundhara"></span>
+    </button>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="Command type">
+    <button type="button" role="tab" id="t-ont" aria-selected="true" aria-controls="v-ont">ONT add</button>
+    <button type="button" role="tab" id="t-sp" aria-selected="false" aria-controls="v-sp">Service port</button>
+  </div>
+
+  <!-- ONT add -->
+  <div class="stack" id="v-ont" role="tabpanel" aria-labelledby="t-ont">
+    <section class="panel" aria-labelledby="h-input">
+      <div class="panel-head">
+        <h2 id="h-input">New ONU</h2>
+        <span class="chip"><span class="dot"></span><span id="chip-ont">Pulchowk OLT</span></span>
+      </div>
+      <div class="grid">
+        <div>
+          <label for="port">Port</label>
+          <input id="port" class="mono" value="0" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <label for="onu">ONU ID</label>
+          <input id="onu" class="mono" value="1" autocomplete="off" inputmode="numeric">
+          <div class="hint" id="onuhint"></div>
+        </div>
+        <div>
+          <label for="line">Line profile ID</label>
+          <input id="line" class="mono" value="10" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <label for="srv">Service profile ID</label>
+          <input id="srv" class="mono" value="10" autocomplete="off" inputmode="numeric">
+        </div>
+        <div class="wide">
+          <label for="sn">Serial number</label>
+          <input id="sn" class="mono" placeholder="XXXXXXXXXXXXXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24">
+          <div class="hint" id="snhint">16 characters</div>
+        </div>
+        <div class="wide">
+          <label for="desc">Description</label>
+          <input id="desc" placeholder="Customer name or location" autocomplete="off" maxlength="64">
+          <div class="hint">Added at the end of the command. Quotes are added when it has spaces.</div>
+        </div>
+      </div>
+      <pre class="term" id="cmd" aria-live="polite"></pre>
+      <div class="row">
+        <button type="button" class="btn primary" id="add">Add to list</button>
+        <button type="button" class="btn" id="copy">Copy command</button>
+        <span class="note">Adding raises the ONU ID by 1 and clears the serial and description. <kbd>Ctrl</kbd> + <kbd>Enter</kbd> also adds.</span>
+      </div>
+
+      <details class="bulk" id="bulkbox">
+        <summary>Bulk add from a list</summary>
+        <div class="bulk-body">
+          <label for="bulk">One serial number per line. Any text after the serial becomes the description.</label>
+          <textarea id="bulk" rows="5" placeholder="48575443A1B2C3D4 Ram Shrestha, Ward 5&#10;485754430E5F6A7B Sita Rai&#10;4857544377C0D1E2" spellcheck="false" autocapitalize="characters"></textarea>
+          <div class="hint" id="bulkhint"></div>
+          <pre class="term" id="bulk-cmd" aria-live="polite"></pre>
+          <div class="row">
+            <button type="button" class="btn primary" id="bulk-add">Add all</button>
+            <span class="note">ONU IDs count up from the ONU ID above.</span>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel" aria-labelledby="h-list">
+      <div class="panel-head">
+        <h2 id="h-list">Commands by OLT</h2>
+        <span class="spacer"></span>
+        <button type="button" class="btn small ghost" id="clear">Clear all</button>
+      </div>
+      <div id="groups"></div>
+    </section>
+  </div>
+
+  <!-- Service port -->
+  <div class="stack" id="v-sp" role="tabpanel" aria-labelledby="t-sp" hidden>
+    <section class="panel" aria-labelledby="h-sp-input">
+      <div class="panel-head">
+        <h2 id="h-sp-input">New service port</h2>
+        <span class="chip"><span class="dot"></span><span id="chip-sp">Pulchowk OLT</span></span>
+      </div>
+      <div class="grid">
+        <div>
+          <label for="sp-vlan">VLAN</label>
+          <input id="sp-vlan" class="mono" value="1002" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <label for="sp-port">GPON F/S/P</label>
+          <input id="sp-port" class="mono" value="0/0/0" autocomplete="off" placeholder="0/0/0">
+        </div>
+        <div>
+          <label for="sp-ont">ONT ID</label>
+          <input id="sp-ont" class="mono" value="12" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <label for="sp-gem">GEM port</label>
+          <input id="sp-gem" class="mono" value="1" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <label for="sp-uvlan">User VLAN</label>
+          <input id="sp-uvlan" class="mono" value="1002" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <label for="sp-count">How many</label>
+          <input id="sp-count" class="mono" value="1" autocomplete="off" inputmode="numeric">
+        </div>
+      </div>
+      <div class="hint" id="sp-hint">User VLAN follows the VLAN until you change it. How many makes a run of consecutive ONT IDs.</div>
+      <pre class="term" id="sp-cmd" aria-live="polite"></pre>
+      <div class="row">
+        <button type="button" class="btn primary" id="sp-add">Add to list</button>
+        <button type="button" class="btn" id="sp-copy">Copy command</button>
+        <span class="note">Adding raises the ONT ID by the count. <kbd>Ctrl</kbd> + <kbd>Enter</kbd> also adds.</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-sp-list">
+      <div class="panel-head">
+        <h2 id="h-sp-list">Commands by OLT</h2>
+        <span class="spacer"></span>
+        <button type="button" class="btn small ghost" id="sp-clear">Clear all</button>
+      </div>
+      <div id="sp-groups"></div>
+    </section>
+  </div>
+
+  <p class="foot">Saved commands stay in this browser only.</p>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <span id="toast-msg"></span>
+  <button type="button" class="toast-btn" id="toast-act" hidden></button>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var OLTS = ["Pulchowk", "Sundhara"];
+  var DEFAULTS = { Pulchowk: { line: "10", srv: "10" }, Sundhara: { line: "1", srv: "10" } };
+  var NAMES = { Pulchowk: "Pulchowk OLT", Sundhara: "Sundhara OLT" };
+  var SN_RE = /^[0-9A-Z]{16}$/;
+  var olt = "Pulchowk";
+
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  /* ---------- colored command text ---------- */
+  var KEYS = { "ont": 1, "add": 1, "sn-auth": 1, "omci": 1, "ont-lineprofile-id": 1, "ont-srvprofile-id": 1, "desc": 1,
+    "service-port": 1, "vlan": 1, "gpon": 1, "gemport": 1, "multi-service": 1, "user-vlan": 1 };
+  function hl(cmd) {
+    var prev = "";
+    return cmd.replace(/"[^"]*"|\S+/g, function (tok) {
+      var cls = "v";
+      if (tok === "?" || /^X{16}$/.test(tok)) cls = "ph";
+      else if (prev === "sn-auth") cls = "sn";
+      else if (prev === "desc") cls = "s";
+      else if (KEYS[tok]) cls = "k";
+      prev = tok;
+      return '<span class="t-' + cls + '">' + esc(tok) + "</span>";
+    });
+  }
+  function previewHtml(lines) {
+    if (lines.length <= 6) return hl(lines.join("\n"));
+    return hl(lines.slice(0, 5).join("\n")) + '\n<span class="t-ph">... and ' + (lines.length - 5) + " more</span>";
+  }
+
+  /* ---------- toast ---------- */
+  var toastEl = $("toast"), toastMsg = $("toast-msg"), toastAct = $("toast-act"), toastTimer = 0, toastFn = null;
+  function hideToast() { toastEl.classList.remove("show"); }
+  function toast(msg, label, fn) {
+    clearTimeout(toastTimer);
+    toastMsg.textContent = msg;
+    toastFn = fn || null;
+    toastAct.hidden = !label;
+    toastAct.textContent = label || "";
+    toastEl.classList.add("show");
+    toastTimer = setTimeout(hideToast, label ? 6000 : 2200);
+  }
+  toastAct.addEventListener("click", function () {
+    var f = toastFn; toastFn = null; hideToast();
+    if (f) f();
+  });
+
+  /* ---------- copy ---------- */
+  function flash(btn, text) {
+    var old = btn.dataset.label || btn.textContent;
+    btn.dataset.label = old;
+    btn.textContent = text;
+    setTimeout(function () { btn.textContent = old; }, 1400);
+  }
+  function copyText(text, btn, fallbackEl) {
+    var done = function () { flash(btn, "Copied"); };
+    var fail = function () {
+      if (fallbackEl) {
+        var r = document.createRange(); r.selectNodeContents(fallbackEl);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      }
+      flash(btn, "Press copy");
+    };
+    try { navigator.clipboard.writeText(text).then(done, fail); } catch (e) { fail(); }
+  }
+
+  /* ---------- saved lists, grouped by OLT ---------- */
+  function makeList(container, storageKey, onChange) {
+    var items = [];
+    try { var saved = JSON.parse(localStorage.getItem(storageKey) || "[]"); if (Array.isArray(saved)) items = saved; } catch (e) {}
+    function persist() { try { localStorage.setItem(storageKey, JSON.stringify(items)); } catch (e) {} }
+    function render() {
+      var html = "";
+      OLTS.forEach(function (name) {
+        var rows = items.map(function (x, i) { return { x: x, i: i }; }).filter(function (r) { return r.x.olt === name; });
+        html += '<div class="group"><div class="group-head"><h3>' + NAMES[name] + '</h3><span class="count">' + rows.length + (rows.length === 1 ? " command" : " commands") + '</span><span class="spacer"></span>';
+        html += '<button type="button" class="btn small" data-copy-group="' + name + '"' + (rows.length ? "" : " disabled") + '>Copy all</button></div>';
+        if (!rows.length) html += '<p class="empty">Nothing saved for ' + NAMES[name] + ' yet. Fill in the form above and press Add to list.</p>';
+        else {
+          html += '<div class="items">';
+          rows.forEach(function (r) {
+            html += '<div class="item"><pre class="term">' + hl(r.x.cmd) + '</pre><div class="item-actions">' +
+              '<button type="button" class="btn small" data-copy="' + r.i + '">Copy</button>' +
+              '<button type="button" class="btn small ghost" data-remove="' + r.i + '" aria-label="Remove command">Remove</button></div></div>';
+          });
+          html += "</div>";
+        }
+        html += "</div>";
+      });
+      container.innerHTML = html;
+      if (onChange) onChange();
+    }
+    container.addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest("button") : null;
+      if (!t || !container.contains(t)) return;
+      if (t.dataset.remove !== undefined) {
+        var i = parseInt(t.dataset.remove, 10);
+        var it = items.splice(i, 1)[0];
+        persist(); render();
+        toast("Command removed", "Undo", function () { items.splice(i, 0, it); persist(); render(); });
+      } else if (t.dataset.copy !== undefined) {
+        var one = items[parseInt(t.dataset.copy, 10)];
+        if (one) copyText(one.cmd, t, null);
+      } else if (t.dataset.copyGroup) {
+        var name = t.dataset.copyGroup;
+        var text = items.filter(function (x) { return x.olt === name; }).map(function (x) { return x.cmd; }).join("\n");
+        if (text) copyText(text, t, null);
+      }
+    });
+    return {
+      add: function (o, cmds) { cmds.forEach(function (c) { items.push({ olt: o, cmd: c }); }); persist(); render(); },
+      clear: function () {
+        if (!items.length) { toast("The list is already empty"); return; }
+        var snap = items.slice();
+        items = []; persist(); render();
+        toast("Cleared " + snap.length + (snap.length === 1 ? " command" : " commands"), "Undo", function () { items = snap; persist(); render(); });
+      },
+      count: function (o) { return items.filter(function (x) { return x.olt === o; }).length; },
+      has: function (o, sn) { return items.some(function (x) { return x.olt === o && x.cmd.indexOf(" sn-auth " + sn + " ") > -1; }); },
+      render: render
+    };
+  }
+
+  /* ---------- ONT add ---------- */
+  var ontList = makeList($("groups"), "ont-list", updateMeta);
+  var spList = makeList($("sp-groups"), "sp-list", updateMeta);
+  var el = { port: $("port"), onu: $("onu"), line: $("line"), srv: $("srv"), sn: $("sn"), desc: $("desc"), hint: $("snhint"), cmd: $("cmd"),
+    onuhint: $("onuhint"), bulk: $("bulk"), bulkhint: $("bulkhint"), bulkcmd: $("bulk-cmd") };
+
+  function updateMeta() {
+    OLTS.forEach(function (n) {
+      var c = ontList.count(n) + spList.count(n);
+      $("m-" + n).textContent = "line " + DEFAULTS[n].line + " / service " + DEFAULTS[n].srv + " / " + c + " saved";
+    });
+  }
+
+  function cleanSn(v) { return v.replace(/[\s-]/g, "").toUpperCase(); }
+  function descPart(d) {
+    d = (d || "").trim().replace(/"/g, "");
+    if (!d) return "";
+    return " desc " + (/\s/.test(d) ? '"' + d + '"' : d);
+  }
+  function buildOnt(port, onu, sn, line, srv, desc) {
+    return "ont add " + port + " " + onu + " sn-auth " + sn + " omci ont-lineprofile-id " + line + " ont-srvprofile-id " + srv + descPart(desc);
+  }
+  function snState() {
+    var sn = cleanSn(el.sn.value);
+    return { sn: sn, ok: SN_RE.test(sn) };
+  }
+  function ontFieldsOk() {
+    return !!(el.port.value.trim() && el.onu.value.trim() && el.line.value.trim() && el.srv.value.trim());
+  }
+  function setHint(node, text, cls) { node.textContent = text; node.className = "hint" + (cls ? " " + cls : ""); }
+
+  function renderOnt() {
+    var s = snState();
+    var port = el.port.value.trim() || "?";
+    var onu = el.onu.value.trim() || "?";
+    var line = el.line.value.trim() || "?";
+    var srv = el.srv.value.trim() || "?";
+    var shownSn = s.sn || "XXXXXXXXXXXXXXXX";
+    var text = buildOnt(port, onu, shownSn, line, srv, el.desc.value);
+    el.cmd.innerHTML = hl(text);
+    el.cmd.dataset.text = (s.ok && ontFieldsOk()) ? text : "";
+
+    var n = s.sn.length;
+    el.sn.removeAttribute("aria-invalid");
+    if (!n) setHint(el.hint, "16 characters");
+    else if (n < 16) setHint(el.hint, n + " of 16 characters");
+    else if (s.ok) {
+      if (ontList.has(olt, s.sn)) setHint(el.hint, "Already in the list for " + NAMES[olt] + ".", "warn");
+      else setHint(el.hint, "16 of 16 characters", "good");
+    } else { setHint(el.hint, n + " characters. A serial number has 16 letters and digits.", "bad"); el.sn.setAttribute("aria-invalid", "true"); }
+
+    var onuN = /^\d+$/.test(el.onu.value.trim()) ? parseInt(el.onu.value.trim(), 10) : NaN;
+    if (onuN > 127) setHint(el.onuhint, "GPON ONU IDs run 0 to 127.", "bad");
+    else setHint(el.onuhint, "");
+
+    $("add").disabled = !el.cmd.dataset.text;
+    $("copy").disabled = !el.cmd.dataset.text;
+    renderBulk();
+  }
+
+  function addOnt() {
+    if (!el.cmd.dataset.text) return;
+    var onu = el.onu.value.trim();
+    ontList.add(olt, [el.cmd.dataset.text]);
+    if (/^\d+$/.test(onu)) el.onu.value = String(parseInt(onu, 10) + 1);
+    el.sn.value = "";
+    el.desc.value = "";
+    renderOnt();
+    el.sn.focus();
+    toast("Added to " + NAMES[olt]);
+  }
+
+  /* bulk */
+  function parseBulk() {
+    var rows = [], bad = [];
+    el.bulk.value.split(/\r?\n/).forEach(function (raw, i) {
+      var l = raw.trim();
+      if (!l) return;
+      var m = l.match(/^(\S+)\s*(.*)$/);
+      var sn = cleanSn(m[1]);
+      if (SN_RE.test(sn)) rows.push({ sn: sn, desc: m[2] }); else bad.push(i + 1);
+    });
+    return { rows: rows, bad: bad };
+  }
+  function bulkCmds(rows) {
+    var start = parseInt(el.onu.value.trim(), 10);
+    return rows.map(function (r, k) {
+      return buildOnt(el.port.value.trim(), start + k, r.sn, el.line.value.trim(), el.srv.value.trim(), r.desc);
+    });
+  }
+  function renderBulk() {
+    var p = parseBulk();
+    var startOk = /^\d+$/.test(el.onu.value.trim()) && ontFieldsOk();
+    var cmds = startOk ? bulkCmds(p.rows) : [];
+    var dup = p.rows.filter(function (r) { return ontList.has(olt, r.sn); }).length;
+    var start = startOk ? parseInt(el.onu.value.trim(), 10) : 0;
+
+    if (!el.bulk.value.trim()) setHint(el.bulkhint, "Paste serials above to preview the commands.");
+    else if (p.bad.length) setHint(el.bulkhint, p.rows.length + " valid. Line " + p.bad.join(", ") + (p.bad.length === 1 ? " is" : " are") + " not a 16 character serial.", "bad");
+    else if (!startOk) setHint(el.bulkhint, "Fill in the port, ONU ID and profile IDs first.", "bad");
+    else if (start + p.rows.length - 1 > 127) setHint(el.bulkhint, p.rows.length + " valid. The last ONU ID would pass 127.", "warn");
+    else if (dup) setHint(el.bulkhint, p.rows.length + " valid. " + dup + " already in the list for " + NAMES[olt] + ".", "warn");
+    else setHint(el.bulkhint, p.rows.length + " valid. ONU IDs " + start + " to " + (start + p.rows.length - 1) + ".", "good");
+
+    el.bulkcmd.innerHTML = cmds.length ? previewHtml(cmds) : '<span class="t-ph">Commands appear here</span>';
+    el.bulkcmd.dataset.count = String(cmds.length);
+    $("bulk-add").disabled = !(cmds.length && !p.bad.length);
+    $("bulk-add").textContent = cmds.length > 1 ? "Add all " + cmds.length : "Add all";
+  }
+  function addBulk() {
+    var p = parseBulk();
+    if (p.bad.length || !p.rows.length || !/^\d+$/.test(el.onu.value.trim()) || !ontFieldsOk()) return;
+    var cmds = bulkCmds(p.rows);
+    ontList.add(olt, cmds);
+    el.onu.value = String(parseInt(el.onu.value.trim(), 10) + cmds.length);
+    el.bulk.value = "";
+    renderOnt();
+    toast("Added " + cmds.length + (cmds.length === 1 ? " command" : " commands") + " to " + NAMES[olt]);
+  }
+
+  ["port", "onu", "line", "srv", "sn", "desc", "bulk"].forEach(function (k) { el[k].addEventListener("input", renderOnt); });
+  [el.sn, el.desc].forEach(function (f) { f.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addOnt(); } }); });
+  $("add").addEventListener("click", addOnt);
+  $("bulk-add").addEventListener("click", addBulk);
+  $("copy").addEventListener("click", function () { var t = el.cmd.dataset.text; if (t) copyText(t, this, el.cmd); });
+  $("clear").addEventListener("click", function () { ontList.clear(); });
+
+  /* ---------- Service port ---------- */
+  var sp = { vlan: $("sp-vlan"), port: $("sp-port"), ont: $("sp-ont"), gem: $("sp-gem"), uvlan: $("sp-uvlan"), count: $("sp-count"), cmd: $("sp-cmd"), hint: $("sp-hint") };
+  var SP_HINT = "User VLAN follows the VLAN until you change it. How many makes a run of consecutive ONT IDs.";
+  var uvlanFollows = true;
+
+  function buildSp(v) {
+    return "service-port vlan " + v.vlan + " gpon " + v.port + " ont " + v.ont + " gemport " + v.gem + " multi-service user-vlan " + v.uvlan;
+  }
+  function spValues() {
+    return { vlan: sp.vlan.value.trim(), port: sp.port.value.trim(), ont: sp.ont.value.trim(), gem: sp.gem.value.trim(), uvlan: sp.uvlan.value.trim(), count: sp.count.value.trim() };
+  }
+  function inRange(x, lo, hi) { return /^\d+$/.test(x) && parseInt(x, 10) >= lo && parseInt(x, 10) <= hi; }
+  function spCmds(v) {
+    var n = parseInt(v.count, 10), o = parseInt(v.ont, 10), out = [];
+    for (var i = 0; i < n; i++) out.push(buildSp({ vlan: v.vlan, port: v.port, ont: String(o + i), gem: v.gem, uvlan: v.uvlan }));
+    return out;
+  }
+  function renderSp() {
+    var v = spValues();
+    var checks = {
+      vlan: inRange(v.vlan, 1, 4094),
+      port: /^\d+\/\d+\/\d+$/.test(v.port),
+      ont: /^\d+$/.test(v.ont),
+      gem: /^\d+$/.test(v.gem),
+      uvlan: inRange(v.uvlan, 1, 4094),
+      count: inRange(v.count, 1, 128)
+    };
+    var allOk = true, firstBad = "";
+    Object.keys(checks).forEach(function (k) {
+      if (!checks[k] && sp[k].value !== "") sp[k].setAttribute("aria-invalid", "true");
+      else sp[k].removeAttribute("aria-invalid");
+      if (!checks[k]) { allOk = false; if (!firstBad) firstBad = k; }
+    });
+    var cmds;
+    if (allOk) cmds = spCmds(v);
+    else {
+      var shown = {};
+      Object.keys(v).forEach(function (k) { shown[k] = v[k] || "?"; });
+      cmds = [buildSp(shown)];
+    }
+    sp.cmd.innerHTML = previewHtml(cmds);
+    sp.cmd.dataset.text = allOk ? cmds.join("\n") : "";
+    var msgs = { vlan: "VLAN is a number from 1 to 4094.", port: "GPON port looks like 0/0/0 (frame/slot/port).", ont: "ONT ID is a number.", gem: "GEM port is a number.", uvlan: "User VLAN is a number from 1 to 4094.", count: "How many is a number from 1 to 128." };
+    if (!allOk && sp[firstBad].value !== "") setHint(sp.hint, msgs[firstBad], "bad");
+    else if (allOk && cmds.length > 1) setHint(sp.hint, cmds.length + " commands, ONT IDs " + v.ont + " to " + (parseInt(v.ont, 10) + cmds.length - 1) + ".", "good");
+    else setHint(sp.hint, SP_HINT);
+    $("sp-add").disabled = !allOk;
+    $("sp-copy").disabled = !allOk;
+    $("sp-add").textContent = cmds.length > 1 && allOk ? "Add " + cmds.length + " to list" : "Add to list";
+    $("sp-copy").textContent = cmds.length > 1 && allOk ? "Copy all " + cmds.length : "Copy command";
+  }
+  function addSp() {
+    var text = sp.cmd.dataset.text;
+    if (!text) return;
+    var v = spValues();
+    var cmds = text.split("\n");
+    spList.add(olt, cmds);
+    sp.ont.value = String(parseInt(v.ont, 10) + cmds.length);
+    renderSp();
+    sp.ont.focus();
+    sp.ont.select();
+    toast("Added " + cmds.length + (cmds.length === 1 ? " command" : " commands") + " to " + NAMES[olt]);
+  }
+
+  sp.vlan.addEventListener("input", function () {
+    if (uvlanFollows) sp.uvlan.value = sp.vlan.value;
+    renderSp();
+  });
+  sp.uvlan.addEventListener("input", function () {
+    uvlanFollows = sp.uvlan.value === sp.vlan.value;
+    renderSp();
+  });
+  ["port", "ont", "gem", "count"].forEach(function (k) { sp[k].addEventListener("input", renderSp); });
+  ["vlan", "port", "ont", "gem", "uvlan", "count"].forEach(function (k) {
+    sp[k].addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addSp(); } });
+  });
+  $("sp-add").addEventListener("click", addSp);
+  $("sp-copy").addEventListener("click", function () { var t = sp.cmd.dataset.text; if (t) copyText(t, this, sp.cmd); });
+  $("sp-clear").addEventListener("click", function () { spList.clear(); });
+
+  /* ---------- OLT picker, tabs, shortcuts ---------- */
+  function setOlt(name) {
+    olt = name;
+    OLTS.forEach(function (n) { $("b-" + n).setAttribute("aria-pressed", String(n === name)); });
+    $("chip-ont").textContent = NAMES[name];
+    $("chip-sp").textContent = NAMES[name];
+    el.line.value = DEFAULTS[name].line;
+    el.srv.value = DEFAULTS[name].srv;
+    renderOnt();
+  }
+  OLTS.forEach(function (n) { $("b-" + n).addEventListener("click", function () { setOlt(n); }); });
+
+  function showTab(which) {
+    var isOnt = which === "ont";
+    $("t-ont").setAttribute("aria-selected", String(isOnt));
+    $("t-sp").setAttribute("aria-selected", String(!isOnt));
+    $("v-ont").hidden = !isOnt;
+    $("v-sp").hidden = isOnt;
+  }
+  $("t-ont").addEventListener("click", function () { showTab("ont"); });
+  $("t-sp").addEventListener("click", function () { showTab("sp"); });
+  [$("t-ont"), $("t-sp")].forEach(function (b) {
+    b.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        var next = b === $("t-ont") ? "sp" : "ont";
+        showTab(next);
+        $("t-" + next).focus();
+      }
+    });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (!(e.key === "Enter" && (e.ctrlKey || e.metaKey))) return;
+    e.preventDefault();
+    if (!$("v-sp").hidden) addSp();
+    else if (document.activeElement === el.bulk) addBulk();
+    else addOnt();
+  });
+
+  ontList.render();
+  spList.render();
+  renderOnt();
+  renderSp();
+})();
+</script>
+
+</body></html>
